@@ -31,8 +31,22 @@ SEARCHES = [
     ('bourses', '"water diplomacy" fellowship scholarships applications'),
     ('emplois', '"WASH" engineer Madagascar recruitment vacancy'),
     ('emplois', '"water sanitation" project coordinator jobs NGO'),
+    ('emplois', 'site:joshswaterjobs.com WASH water engineer Africa jobs'),
+    ('emplois', 'site:reliefweb.int WASH infrastructure coordinator Africa jobs'),
+    ('emplois', 'site:jobs.unicef.org WASH water sanitation vacancy'),
+    ('emplois', 'site:careers.unops.org infrastructure engineer water vacancy'),
+    ('emplois', 'Madagascar recrutement ingénieur hydraulique eau assainissement'),
+    ('emplois', 'Africa water infrastructure climate adaptation consultant vacancy'),
+    ('doctorats', 'site:euraxess.ec.europa.eu PhD hydrology water treatment doctoral'),
+    ('doctorats', 'site:findaphd.com funded PhD water quality hydrology'),
+    ('doctorats', 'site:joshswaterjobs.com PhD hydrology watershed studentship'),
+    ('doctorats', 'PhD funded water resources environmental engineering Canada Europe'),
+    ('bourses', 'Erasmus Mundus hydrology water climate scholarship application'),
+    ('bourses', 'fully funded water climate engineering scholarship Africa Madagascar'),
+    ('bourses', 'site:un-ihe.org water scholarship fellowship application'),
+    ('bourses', 'climate adaptation water fellowship Africa applications funded'),
 ]
-WATER = ('wash','water','wastewater','hydrol','hydraul','groundwater','sanitat','climat','watershed',
+WATER = ('infrastructure','environmental engineering','génie civil','wash','water','wastewater','hydrol','hydraul','groundwater','sanitat','climat','watershed',
          'inondation','flood','drinking water','eau potable','assainissement','hydrogeol','water resource')
 ROLE = ('engineer','specialist','officer','manager','coordinator','consultant','program','programme',
         'research','doctor','phd','fellow','scholarship','bourse','intern','stage','technicien')
@@ -145,7 +159,7 @@ def from_news(root: ET.Element,track:str) -> list[dict]:
         title=plain(el.findtext('title',''))
         link=el.findtext('link','')
         summary=plain(el.findtext('description',''))[:1000]
-        if not recent(el.findtext('pubDate',''),18):continue
+        if not recent(el.findtext('pubDate',''),35):continue
         t=title.lower()
         if not any(w in t for w in WATER):continue
         if not any(w in t for w in ('phd','position','studentship','funded','scholarship','fellowship',
@@ -160,16 +174,44 @@ def from_news(root: ET.Element,track:str) -> list[dict]:
     return rows
 
 
+def from_reliefweb(data: dict) -> list[dict]:
+    rows=[]
+    for record in data.get('data', []):
+        f=record.get('fields', {})
+        title=str(f.get('title',''))
+        desc=plain(f.get('body',''))[:6000]
+        if not any(w in title.lower() for w in WATER+('infrastructure','environment','civil engineer','resilience')):continue
+        if any(w in (title+' '+desc[:500]).lower() for w in ('national position only','nationals only','volunteer only')):continue
+        deadline=str((f.get('date') or {}).get('closing',''))[:10]
+        if not deadline or not core.safe_date(deadline) or core.safe_date(deadline)<core.TODAY:continue
+        org=', '.join(x.get('name','') for x in f.get('source',[]) if x.get('name'))
+        country=', '.join(x.get('name','') for x in f.get('country',[]) if x.get('name'))
+        c=candidate(title=title,org=org,kind='Consultance' if 'consult' in title.lower() else 'Emploi',
+                    url=f.get('url',''),description=desc,country=country or 'International',
+                    source='ReliefWeb — annonce humanitaire',deadline=deadline,
+                    risk='Date de clôture issue de ReliefWeb ; vérifier les critères de nationalité et le lien employeur.')
+        if c:rows.append(c)
+    return rows
+
+
 def discover() -> tuple[dict[str,list[dict]],list[str],int]:
     collected={'emplois':[],'doctorats':[],'bourses':[]};errors=[];success=0
-    for search in ('water','WASH','environment'):
+    try:
+        params={'appname':'careeros-intelligence','limit':100,'profile':'full',
+                'query[value]':'WASH OR "water sanitation" OR "water supply" OR hydraulique OR "water infrastructure" OR "climate adaptation"',
+                'filter[field]':'status','filter[value]':'published',
+                'sort[]':'date.created:desc'}
+        data=fetch_json('https://api.reliefweb.int/v2/jobs?'+urlencode(params))
+        collected['emplois'].extend(from_reliefweb(data));success+=1
+    except Exception as e:errors.append('ReliefWeb: '+str(e)[:130])
+    for search in ('water','WASH','environment','climate','infrastructure'):
         try:
             data=fetch_json('https://remotive.com/api/remote-jobs?'+urlencode({'search':search,'limit':100}))
             collected['emplois'].extend(from_remotive(data));success+=1
         except Exception as e:errors.append('Remotive '+search+': '+str(e)[:130])
     for track,q in SEARCHES:
         try:
-            url='https://news.google.com/rss/search?'+urlencode({'q':q+' when:30d','hl':'en','gl':'US','ceid':'US:en'})
+            url='https://news.google.com/rss/search?'+urlencode({'q':q+' when:45d','hl':'en','gl':'US','ceid':'US:en'})
             feed=fetch_xml(url)
             collected[track].extend(from_news(feed,track));success+=1
         except Exception as e:errors.append('RSS '+track+': '+str(e)[:130])
@@ -177,7 +219,7 @@ def discover() -> tuple[dict[str,list[dict]],list[str],int]:
         dedup=[]
         for c in sorted(rows,key=lambda x:-x['match_score']):
             if not any(core.same_offer(c,x) for x in dedup):dedup.append(c)
-        collected[cat]=dedup[:22]
+        collected[cat]=dedup[:45]
     return collected,errors,success
 
 
